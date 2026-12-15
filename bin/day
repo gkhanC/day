@@ -548,6 +548,53 @@ cmd_init() {
     fi
 }
 
+ensure_git_identity() {
+    if [ -z "$(cd "$DATA_DIR" && git config user.name 2>/dev/null || true)" ]; then
+        (cd "$DATA_DIR" && git config user.name "day-user")
+    fi
+    if [ -z "$(cd "$DATA_DIR" && git config user.email 2>/dev/null || true)" ]; then
+        (cd "$DATA_DIR" && git config user.email "day@local")
+    fi
+}
+
+git_link_and_sync() {
+    _url="$1"
+    (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
+    (cd "$DATA_DIR" && git remote add origin "$_url")
+    (cd "$DATA_DIR" && git fetch origin >/dev/null 2>&1 || true)
+
+    _rbranch=""
+    if (cd "$DATA_DIR" && git show-ref --verify --quiet refs/remotes/origin/main 2>/dev/null); then
+        _rbranch="main"
+    elif (cd "$DATA_DIR" && git show-ref --verify --quiet refs/remotes/origin/master 2>/dev/null); then
+        _rbranch="master"
+    fi
+
+    if [ -n "$_rbranch" ]; then
+        _local_blocks=$(awk '!/^#/ && NF>=2 {c++} END{print c+0}' "$BLOCKS_FILE")
+        if [ "$_local_blocks" -eq 0 ]; then
+            (cd "$DATA_DIR" && git pull origin "$_rbranch" --allow-unrelated-histories -X theirs --no-edit >/dev/null 2>&1 || true)
+            do_auto_export
+            echo "✓ Uzak depodaki mevcut program indirildi ($_url)."
+        else
+            (cd "$DATA_DIR" && git pull origin "$_rbranch" --allow-unrelated-histories -X ours --no-edit >/dev/null 2>&1 || true)
+        fi
+    fi
+
+    _push_err=$(cd "$DATA_DIR" && git push -u origin HEAD 2>&1) && {
+        echo "✓ Git deposu bağlandı ve senkronize edildi: $_url"
+        return 0
+    }
+    echo "! Git push başarısız ($_url):"
+    echo "  $_push_err"
+    case "$_url" in
+        https://github.com/*)
+            echo "  İpucu: SSH anahtarınız varsa HTTPS yerine SSH adresi kullanın: day remote git@github.com:${_url#https://github.com/}"
+            ;;
+    esac
+    return 1
+}
+
 cmd_remote() {
     _target="${1:-}"
     if ! command -v git >/dev/null 2>&1; then
@@ -559,6 +606,7 @@ cmd_remote() {
     if [ ! -d "$DATA_DIR/.git" ]; then
         (cd "$DATA_DIR" && git init >/dev/null 2>&1 && git branch -M main >/dev/null 2>&1 || true)
     fi
+    ensure_git_identity
     cp "$EXPORT_DIR/TODAY.md" "$DATA_DIR/README.md"
     (cd "$DATA_DIR" && git add -A && git commit -m "day init: $NOW_YMD" >/dev/null 2>&1 || true)
 
@@ -572,13 +620,7 @@ cmd_remote() {
 
     case "$_target" in
         git@*|https://*|ssh://*)
-            (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
-            (cd "$DATA_DIR" && git remote add origin "$_target")
-            if (cd "$DATA_DIR" && git push -u origin main >/dev/null 2>&1); then
-                echo "✓ Git deposu bağlandı ve gönderildi: $_target"
-            else
-                echo "✓ Uzak depo tanımlandı: $_target (İlk push için GitHub'da boş reponun açık olduğundan emin olun: day sync)"
-            fi
+            git_link_and_sync "$_target"
             ;;
         *)
             if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
@@ -588,15 +630,7 @@ cmd_remote() {
                 printf "GitHub kullanıcı adınız (URL oluşturmak için, boş=yerel bırak): "
                 read -r _gh_user || _gh_user=""
                 if [ -n "$_gh_user" ]; then
-                    _url="git@github.com:$_gh_user/$_target.git"
-                    (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
-                    (cd "$DATA_DIR" && git remote add origin "$_url")
-                    if (cd "$DATA_DIR" && git push -u origin main >/dev/null 2>&1); then
-                        echo "✓ GitHub deposu bağlandı ve gönderildi: $_url"
-                    else
-                        echo "✓ Uzak depo bağlandı: $_url"
-                        echo "  Not: GitHub'da '$_target' (Private) reposunu açtıktan sonra 'day sync' çalıştırın."
-                    fi
+                    git_link_and_sync "git@github.com:$_gh_user/$_target.git"
                 else
                     echo "✓ Yerel Git deposu hazırlandı ($DATA_DIR). Daha sonra bağlamak için: day remote <url>"
                 fi
@@ -612,10 +646,16 @@ cmd_sync() {
         echo "ℹ Git senkronizasyonu kurulu değil. Kurmak için: day remote"
         return 0
     fi
+    ensure_git_identity
     (cd "$DATA_DIR" && git add -A && git commit -m "day sync: $NOW_YMD $NOW_HHMM" >/dev/null 2>&1 || true)
     if (cd "$DATA_DIR" && git remote >/dev/null 2>&1 && [ -n "$(git remote)" ]); then
-        (cd "$DATA_DIR" && git pull --rebase >/dev/null 2>&1 || true)
-        (cd "$DATA_DIR" && git push -u origin HEAD >/dev/null 2>&1 && echo "✓ GitHub ile çift yönlü senkronize edildi.") || echo "! Git push başarısız (çevrimdışı olabilirsiniz)."
+        (cd "$DATA_DIR" && git pull --rebase >/dev/null 2>&1 || git pull origin main --allow-unrelated-histories -X ours --no-edit >/dev/null 2>&1 || true)
+        _push_err=$(cd "$DATA_DIR" && git push -u origin HEAD 2>&1) && {
+            echo "✓ GitHub ile çift yönlü senkronize edildi."
+            return 0
+        }
+        echo "! Git push başarısız:"
+        echo "  $_push_err"
     else
         echo "ℹ Uzak Git deposu tanımlı değil. Bağlamak için: day remote"
     fi
