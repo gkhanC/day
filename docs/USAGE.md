@@ -45,16 +45,30 @@ App Store'dan ücretsiz **iSH Shell** uygulamasını kurarak iPhone/iPad üzerin
    ```sh
    apk add git zsh gawk make openssh
    ```
-2. `day` programını kurun:
+2. **iSH içinde SSH Anahtarı Oluşturup GitHub'a Ekleme**:
+   - Anahtar oluşturun (sorulara `Enter` ile geçebilirsiniz):
+     ```sh
+     ssh-keygen -t ed25519 -C "iphone-ish"
+     cat ~/.ssh/id_ed25519.pub
+     ```
+   - Ekrana basılan `ssh-ed25519 ...` satırının tamamını kopyalayın.
+   - iPhone'da Safari veya GitHub uygulamasından **GitHub → Settings → SSH and GPG keys → New SSH key** kısmına yapıştırıp kaydedin.
+   - Bağlantıyı doğrulayın (ilk soruda `yes` yazın):
+     ```sh
+     ssh -T git@github.com
+     git config --global user.name "Adınız"
+     git config --global user.email "eposta@adresiniz.com"
+     ```
+3. `day` programını kurun:
    ```sh
    git clone https://github.com/gkhanC/day.git ~/day
    cd ~/day && make PREFIX=/usr install
    ```
-3. Kişisel veri reponuzu telefona çekin *(iSH içinde `ssh-keygen` ile ürettiğiniz anahtarı GitHub hesabınıza ekleyin)*:
+4. Kişisel veri reponuzu telefona çekin:
    ```sh
    git clone git@github.com:KULLANICI/my-schedule.git ~/.local/share/day
    ```
-4. Telefondan günlük kullanım:
+5. Telefondan günlük kullanım:
    ```sh
    git -C ~/.local/share/day pull && day
    day done spor && day sync

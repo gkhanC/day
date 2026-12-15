@@ -788,6 +788,10 @@ YARDIM: day help mobile — iOS (iPhone/iPad) ve Android Kurulum & Kullanım
 2) iOS (iPhone / iPad) — iSH Shell ile Doğrudan Çalıştırma
   App Store'dan ücretsiz "iSH Shell" uygulamasını kurun ve çalıştırın:
     apk add git zsh gawk make openssh
+  SSH anahtarı oluşturup GitHub -> Settings -> SSH Keys'e ekleyin:
+    ssh-keygen -t ed25519 -C "iphone-ish" && cat ~/.ssh/id_ed25519.pub
+    ssh -T git@github.com
+  Programı ve veri reponuzu kurun:
     git clone https://github.com/gkhanC/day.git ~/day
     cd ~/day && make PREFIX=/usr install
     git clone git@github.com:KULLANICI/my-schedule.git ~/.local/share/day
