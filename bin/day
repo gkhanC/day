@@ -573,11 +573,11 @@ git_link_and_sync() {
     if [ -n "$_rbranch" ]; then
         _local_blocks=$(awk '!/^#/ && NF>=2 {c++} END{print c+0}' "$BLOCKS_FILE")
         if [ "$_local_blocks" -eq 0 ]; then
-            (cd "$DATA_DIR" && git pull origin "$_rbranch" --allow-unrelated-histories -X theirs --no-edit >/dev/null 2>&1 || true)
+            (cd "$DATA_DIR" && git checkout -B "$_rbranch" "origin/$_rbranch" >/dev/null 2>&1 || git reset --hard "origin/$_rbranch" >/dev/null 2>&1 || true)
             do_auto_export
             echo "✓ Uzak depodaki mevcut program indirildi ($_url)."
         else
-            (cd "$DATA_DIR" && git pull origin "$_rbranch" --allow-unrelated-histories -X ours --no-edit >/dev/null 2>&1 || true)
+            (cd "$DATA_DIR" && git -c pull.rebase=false pull origin "$_rbranch" --allow-unrelated-histories -X ours --no-edit >/dev/null 2>&1 || true)
         fi
     fi
 
@@ -649,7 +649,7 @@ cmd_sync() {
     ensure_git_identity
     (cd "$DATA_DIR" && git add -A && git commit -m "day sync: $NOW_YMD $NOW_HHMM" >/dev/null 2>&1 || true)
     if (cd "$DATA_DIR" && git remote >/dev/null 2>&1 && [ -n "$(git remote)" ]); then
-        (cd "$DATA_DIR" && git pull --rebase >/dev/null 2>&1 || git pull origin main --allow-unrelated-histories -X ours --no-edit >/dev/null 2>&1 || true)
+        (cd "$DATA_DIR" && git pull --rebase >/dev/null 2>&1 || git -c pull.rebase=false pull origin HEAD --allow-unrelated-histories -X ours --no-edit >/dev/null 2>&1 || true)
         _push_err=$(cd "$DATA_DIR" && git push -u origin HEAD 2>&1) && {
             echo "✓ GitHub ile çift yönlü senkronize edildi."
             return 0
