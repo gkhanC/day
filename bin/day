@@ -519,9 +519,19 @@ cmd_todo() {
 
 cmd_init() {
     _preset=0
+    _git_repo=""
+    _want_git=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --preset) _preset=1; shift ;;
+            --git)
+                _want_git=1
+                if [ $# -gt 1 ] && [ "${2#-}" = "$2" ]; then
+                    _git_repo="$2"; shift 2
+                else
+                    _git_repo="my-schedule"; shift
+                fi
+                ;;
             *) shift ;;
         esac
     done
@@ -532,16 +542,50 @@ cmd_init() {
     fi
     do_auto_export
     echo "✓ Veri dizini hazır: $DATA_DIR"
+
+    if [ "$_want_git" = "1" ]; then
+        if ! command -v git >/dev/null 2>&1; then
+            echo "! git bulunamadı; Git senkronizasyonu kurulamadı."
+            return 1
+        fi
+        if [ ! -d "$DATA_DIR/.git" ]; then
+            (cd "$DATA_DIR" && git init >/dev/null 2>&1 && git branch -M main >/dev/null 2>&1 || true)
+        fi
+        cp "$EXPORT_DIR/TODAY.md" "$DATA_DIR/README.md"
+        (cd "$DATA_DIR" && git add -A && git commit -m "day init: $NOW_YMD" >/dev/null 2>&1 || true)
+        case "$_git_repo" in
+            git@*|https://*|ssh://*)
+                (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
+                (cd "$DATA_DIR" && git remote add origin "$_git_repo" && git push -u origin main)
+                echo "✓ Uzak Git deposu bağlandı ve gönderildi: $_git_repo"
+                ;;
+            *)
+                if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+                    (cd "$DATA_DIR" && gh repo create "$_git_repo" --private --source=. --remote=origin --push)
+                    echo "✓ GitHub özel deposu otomatik oluşturuldu ve senkronize edildi: $_git_repo"
+                else
+                    echo "! GitHub CLI (gh) oturumu bulunamadı; yerel Git deposu hazırlandı."
+                    echo "  GitHub'da '$_git_repo' (Private) reposunu açıp bağlamak için:"
+                    echo "    cd \"$DATA_DIR\" && git remote add origin git@github.com:KULLANICI/$_git_repo.git && git push -u origin main"
+                fi
+                ;;
+        esac
+    fi
 }
 
 cmd_sync() {
     do_auto_export
     echo "✓ Dışa aktarımlar güncellendi: $EXPORT_DIR"
-    if [ -d "$DATA_DIR/.git" ]; then
-        (cd "$DATA_DIR" && git add -A && git commit -m "day sync: $NOW_YMD $NOW_HHMM" >/dev/null 2>&1 || true)
-        if (cd "$DATA_DIR" && git remote >/dev/null 2>&1 && [ -n "$(git remote)" ]); then
-            (cd "$DATA_DIR" && git push >/dev/null 2>&1 && echo "✓ Git uzak deposuna gönderildi.") || echo "! Git push başarısız (çevrimdışı olabilirsiniz)."
-        fi
+    if [ ! -d "$DATA_DIR/.git" ]; then
+        echo "ℹ Git senkronizasyonu kurulu değil. Kurmak için: day init --git my-schedule"
+        return 0
+    fi
+    (cd "$DATA_DIR" && git add -A && git commit -m "day sync: $NOW_YMD $NOW_HHMM" >/dev/null 2>&1 || true)
+    if (cd "$DATA_DIR" && git remote >/dev/null 2>&1 && [ -n "$(git remote)" ]); then
+        (cd "$DATA_DIR" && git pull --rebase >/dev/null 2>&1 || true)
+        (cd "$DATA_DIR" && git push -u origin HEAD >/dev/null 2>&1 && echo "✓ GitHub ile çift yönlü senkronize edildi.") || echo "! Git push başarısız (çevrimdışı olabilirsiniz)."
+    else
+        echo "ℹ Uzak Git deposu tanımlı değil. Bağlamak için: day init --git my-schedule"
     fi
 }
 
@@ -684,17 +728,17 @@ EOF
             ;;
         sync|export)
             cat <<'EOF'
-YARDIM: day export / day sync — Çoklu Cihaz Erişimi (PC Kapalıyken)
+YARDIM: day export / day sync / day init --git — Çoklu Cihaz & Otomatik GitHub Kurulumu
 
 KULLANIM:
-  day export    $DAY_DATA_DIR/exports/ altına TODAY.md, WEEK.md, index.html, schedule.ics üretir
-  day sync      Dışa aktarır ve $DAY_DATA_DIR bir Git reposuysa otomatik commit + push yapar
+  day init --git [repo_adı|url]  Veri klasöründe Git başlatır; `gh` CLI varsa GitHub'da
+                                 özel (private) repoyu OTOMATİK oluşturup bağlar!
+  day export                     TODAY.md, WEEK.md, index.html, schedule.ics üretir
+  day sync                       Dışa aktarır ve GitHub ile çift yönlü (pull --rebase + push) senkronlar
 
-TELEFON / TABLET ERİŞİMİ:
-  • Google Drive / iCloud: Kurulumda veri klasörünü Drive klasörü seçin. Telefondan
-    exports/index.html veya exports/TODAY.md dosyasını açarak canlı programı görün.
-  • GitHub Mobil: `day sync` sonrası özel GitHub reponuzda README.md anlık güncellenir.
-  • Takvim Uygulaması: exports/schedule.ics dosyasını Apple/Google Takvim'e aktarın.
+ÖRNEK SENARYO (Tek Komutla Kurulum):
+  day init --preset --git my-schedule
+  # Bundan sonra hem PC'de hem telefonda `day sync` ile çift yönlü senkronize edebilirsiniz.
   • Detaylı iOS / Android kurulumu için: day help mobile
 EOF
             ;;

@@ -26,15 +26,14 @@ Ana bilgisayarınızın açık kalmasına **gerek yoktur**. `day`, her değişik
    *(Bu satırı `~/.zshrc` veya `~/.bashrc` dosyanıza ekleyin.)*
 2. Evden çıktığınızda ve ana PC kapalıyken telefondan/tabletten **Google Drive** uygulamasını veya tarayıcıyı açıp `day-schedule/exports/index.html` veya `TODAY.md` dosyasına dokunun. Canlı programınız her zaman günceldir.
 
-### Yöntem B: Özel GitHub Reposu ile (`day sync`)
-1. GitHub'da özel (private) bir repo oluşturun (örn. `my-schedule`) veya `gh` CLI ile açın:
+### Yöntem B: Özel GitHub Reposu ile (`day init --git` + `day sync`)
+1. **Tek Komutla Otomatik Kurulum (`gh` CLI varsa)**:
    ```sh
-   cd "$DAY_DATA_DIR"
-   git init
-   gh repo create my-schedule --private --source=. --remote=origin --push
+   day init --preset --git my-schedule
    ```
-   *(Manuel açtıysanız: `git remote add origin git@github.com:KULLANICI/my-schedule.git`)*
-2. Programda değişiklik yaptıktan sonra `day sync` çalıştırın. `TODAY.md` otomatik olarak `README.md` dosyasına kopyalanır ve GitHub'a gönderilir.
+   Bu komut veri klasörünüzde Git'i başlatır ve GitHub'da `my-schedule` adında **özel (Private)** bir repo otomatik oluşturup ilk senkronizasyonu yapar.
+   *(Eğer `gh` kurulu değilse GitHub web'den `my-schedule` adlı boş bir Private repo açıp şunu çalıştırın: `day init --git git@github.com:KULLANICI/my-schedule.git`)*
+2. Programda değişiklik yaptıktan sonra `day sync` çalıştırın. `TODAY.md` otomatik olarak `README.md` dosyasına kopyalanır ve GitHub ile çift yönlü (`pull --rebase` + `push`) senkronize edilir.
 3. Telefondan **GitHub Mobile** uygulamasını veya tarayıcıyı açtığınızda reponun ana sayfasında doğrudan bugünün tablosunu görürsünüz.
 
 ### Yöntem C: Telefonun Takvim Uygulamasına Aktarma (`.ics`)

@@ -110,7 +110,7 @@ assert_contains "$OUT_TD" "50 şınav" "Block-linked todo shown under block"
 assert_contains "$OUT_TD" "XXX şiirini oku" "Standalone todo shown"
 "$DAY_BIN" todo done t1 >/dev/null
 
-echo "=== 10. Multi-device Exports ==="
+echo "=== 10. Multi-device Exports & Git Init ==="
 "$DAY_BIN" export >/dev/null
 for _f in TODAY.md WEEK.md index.html schedule.ics; do
     if [ -s "$TMP_DATA/exports/$_f" ]; then
@@ -121,6 +121,14 @@ for _f in TODAY.md WEEK.md index.html schedule.ics; do
         printf "  [FAIL] Missing or empty export: %s\n" "$_f"
     fi
 done
+"$DAY_BIN" init --git my-schedule >/dev/null 2>&1 || true
+if [ -d "$TMP_DATA/.git" ] && [ -s "$TMP_DATA/README.md" ]; then
+    PASS=$((PASS + 1))
+    printf "  [PASS] day init --git initialized .git and README.md\n"
+else
+    FAIL=$((FAIL + 1))
+    printf "  [FAIL] day init --git did not initialize .git/README.md\n"
+fi
 
 echo ""
 echo "Sonuç: $PASS başarılı, $FAIL başarısız."
