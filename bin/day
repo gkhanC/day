@@ -1,0 +1,791 @@
+#!/bin/sh
+# bin/day — Akıllı Haftalık/Günlük Terminal Program Yöneticisi
+# Sıfır harici bağımlılık: Saf POSIX sh + awk (Zsh & Bash uyumlu, Linux/macOS/Termux)
+
+set -u
+
+resolve_script_dir() {
+    _p="$0"
+    if command -v readlink >/dev/null 2>&1; then
+        while [ -L "$_p" ]; do
+            _dir=$(cd "$(dirname "$_p")" && pwd)
+            _tgt=$(readlink "$_p")
+            case "$_tgt" in
+                /*) _p="$_tgt" ;;
+                *)  _p="$_dir/$_tgt" ;;
+            esac
+        done
+    fi
+    (cd "$(dirname "$_p")/.." && pwd)
+}
+
+ROOT_DIR=$(resolve_script_dir)
+if [ -d "$ROOT_DIR/lib" ] && [ -f "$ROOT_DIR/lib/engine.awk" ]; then
+    SHARE_DIR="$ROOT_DIR"
+elif [ -d "/usr/share/day/lib" ]; then
+    SHARE_DIR="/usr/share/day"
+elif [ -d "/usr/local/share/day/lib" ]; then
+    SHARE_DIR="/usr/local/share/day"
+else
+    SHARE_DIR="$ROOT_DIR"
+fi
+
+ENGINE_AWK="$SHARE_DIR/lib/engine.awk"
+EXPORT_AWK="$SHARE_DIR/lib/export.awk"
+PRESET_FILE="$SHARE_DIR/presets/default_schedule.tsv"
+
+DATA_DIR="${DAY_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/day}"
+CONFIG_FILE="$DATA_DIR/config.env"
+
+# Varsayılan ayarlar
+DAY_START="09:00"
+SLEEP_LOCK="00:30"
+AUTO_EXPORT="1"
+GIT_SYNC="0"
+USE_COLOR="1"
+
+if [ -f "$CONFIG_FILE" ]; then
+    # shellcheck disable=SC1090
+    . "$CONFIG_FILE"
+fi
+
+# Test veya özel tarih simülasyonu için ortam değişkenleri
+NOW_YMD="${DAY_TEST_DATE:-$(date +%Y-%m-%d)}"
+NOW_HHMM="${DAY_TEST_TIME:-$(date +%H:%M)}"
+
+if [ ! -t 1 ] || [ -n "${NO_COLOR:-}" ]; then
+    USE_COLOR="0"
+fi
+
+BLOCKS_FILE="$DATA_DIR/blocks.tsv"
+OVR_FILE="$DATA_DIR/overrides.tsv"
+LOGS_FILE="$DATA_DIR/logs.tsv"
+TODOS_FILE="$DATA_DIR/todos.tsv"
+EXPORT_DIR="$DATA_DIR/exports"
+HIST_DIR="$DATA_DIR/history"
+
+ensure_data_dir() {
+    mkdir -p "$DATA_DIR" "$EXPORT_DIR" "$HIST_DIR"
+    if [ ! -f "$CONFIG_FILE" ]; then
+        cat > "$CONFIG_FILE" <<EOF
+DAY_START="$DAY_START"
+SLEEP_LOCK="$SLEEP_LOCK"
+AUTO_EXPORT="$AUTO_EXPORT"
+GIT_SYNC="$GIT_SYNC"
+USE_COLOR="$USE_COLOR"
+EOF
+    fi
+    [ -f "$BLOCKS_FILE" ] || printf "# id\ttitle\tcategory\trecurrence\tstart\tend\tflex\tmin_dur\tpriority\tactive\n" > "$BLOCKS_FILE"
+    [ -f "$OVR_FILE" ] || printf "# scope\taction\ttarget_id\tnew_id\ttitle\tcat\tstart\tend\tflex\tmin_dur\tpriority\n" > "$OVR_FILE"
+    [ -f "$LOGS_FILE" ] || printf "# date\tblock_id\tstatus\tlogged_at\n" > "$LOGS_FILE"
+    [ -f "$TODOS_FILE" ] || printf "# tid\tdate\tblock_id\ttitle\tdone\n" > "$TODOS_FILE"
+}
+
+run_awk() {
+    awk -v BLOCKS_FILE="$BLOCKS_FILE" \
+        -v OVR_FILE="$OVR_FILE" \
+        -v LOGS_FILE="$LOGS_FILE" \
+        -v TODOS_FILE="$TODOS_FILE" \
+        -v EXPORT_DIR="$EXPORT_DIR" \
+        -v DAY_START="$DAY_START" \
+        -v SLEEP_LOCK="$SLEEP_LOCK" \
+        -v NOW_YMD="$NOW_YMD" \
+        -v NOW_HHMM="$NOW_HHMM" \
+        -v USE_COLOR="$USE_COLOR" \
+        "$@" -f "$ENGINE_AWK"
+}
+
+snapshot_save() {
+    _ts=$(date +%Y%m%d_%H%M%S)_$$
+    _sdir="$HIST_DIR/$_ts"
+    mkdir -p "$_sdir"
+    cp "$BLOCKS_FILE" "$OVR_FILE" "$LOGS_FILE" "$TODOS_FILE" "$_sdir/"
+    # Son 10 yedeği tut
+    _cnt=$(ls -1 "$HIST_DIR" 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$_cnt" -gt 10 ]; then
+        ls -1 "$HIST_DIR" | head -n $((_cnt - 10)) | while IFS= read -r _old; do
+            rm -rf "$HIST_DIR/$_old"
+        done
+    fi
+}
+
+do_auto_export() {
+    if [ "${AUTO_EXPORT:-1}" = "1" ]; then
+        awk -v BLOCKS_FILE="$BLOCKS_FILE" \
+            -v OVR_FILE="$OVR_FILE" \
+            -v LOGS_FILE="$LOGS_FILE" \
+            -v TODOS_FILE="$TODOS_FILE" \
+            -v EXPORT_DIR="$EXPORT_DIR" \
+            -v DAY_START="$DAY_START" \
+            -v SLEEP_LOCK="$SLEEP_LOCK" \
+            -v NOW_YMD="$NOW_YMD" \
+            -v NOW_HHMM="$NOW_HHMM" \
+            -v USE_COLOR="0" \
+            -v CMD="export" \
+            -f "$ENGINE_AWK" -f "$EXPORT_AWK"
+        if [ -d "$DATA_DIR/.git" ]; then
+            cp "$EXPORT_DIR/TODAY.md" "$DATA_DIR/README.md"
+        fi
+    fi
+}
+
+parse_dur_min() {
+    _val="$1"
+    case "$_val" in
+        *h|*sa)
+            _num=${_val%h}; _num=${_num%sa}
+            awk -v n="$_num" 'BEGIN{print int(n * 60 + 0.5)}'
+            ;;
+        *m|*dk)
+            _num=${_val%m}; _num=${_num%dk}
+            echo "$_num"
+            ;;
+        *)
+            echo "$_val"
+            ;;
+    esac
+}
+
+hhmm_add_min() {
+    awk -v hm="$1" -v add="$2" 'BEGIN{
+        split(hm, p, ":")
+        m = (p[1]+0)*60 + (p[2]+0) + (add+0)
+        m = m % 1440; if (m < 0) m += 1440
+        printf "%02d:%02d", int(m/60), m%60
+    }'
+}
+
+slugify_id() {
+    echo "$1" | awk '{
+        s = tolower($0)
+        gsub(/[^a-z0-9]+/, "", s)
+        if (s == "") s = "blk"
+        print substr(s, 1, 8)
+    }'
+}
+
+cmd_undo() {
+    _last=$(ls -1 "$HIST_DIR" 2>/dev/null | tail -n 1)
+    if [ -z "$_last" ]; then
+        echo "Geri alınacak geçmiş işlem bulunamadı."
+        return 1
+    fi
+    cp "$HIST_DIR/$_last/"*.tsv "$DATA_DIR/"
+    rm -rf "$HIST_DIR/$_last"
+    do_auto_export
+    echo "✓ Son işlem geri alındı ($_last)."
+}
+
+cmd_log_status() {
+    _st="$1"; shift
+    _bid=""; _tdate="today"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --date|-d) _tdate="$2"; shift 2 ;;
+            *) _bid="$1"; shift ;;
+        esac
+    done
+    if [ -z "$_bid" ]; then
+        echo "Kullanım: day $_st <blok_id> [--date YYYY-MM-DD|yesterday]"
+        return 1
+    fi
+    _resolved_date=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today")
+    if [ "$_tdate" != "today" ]; then
+        case "$_tdate" in
+            yesterday|tomorrow) _resolved_date=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today" | head -n 1) ;;
+            *) _resolved_date="$_tdate" ;;
+        esac
+    fi
+    # Resolve yesterday/tomorrow properly via engine
+    if [ "$_tdate" = "yesterday" ] || [ "$_tdate" = "tomorrow" ]; then
+        _resolved_date=$(awk -v NOW_YMD="$NOW_YMD" -v NOW_HHMM="$NOW_HHMM" -v DAY_START="$DAY_START" -v T="$_tdate" -f "$ENGINE_AWK" -e 'BEGIN{print TARGET_YMD}' 2>/dev/null || true)
+    fi
+    # Cleanest: ask engine resolve_tsv or compute date in awk
+    _resolved_date=$(awk -v Y="$NOW_YMD" -v H="$NOW_HHMM" -v DS="$DAY_START" -v T="$_tdate" '
+        function ymd_to_jdn(ymd, p,y,m,d,a,y2,m2){split(ymd,p,"-");y=p[1]+0;m=p[2]+0;d=p[3]+0;a=int((14-m)/12);y2=y+4800-a;m2=m+12*a-3;return d+int((153*m2+2)/5)+365*y2+int(y2/4)-int(y2/100)+int(y2/400)-32045}
+        function jdn_to_ymd(j, a,b,c,d,e,m,day,mon,yr){a=j+32044;b=int((4*a+3)/146097);c=a-int((146097*b)/4);d=int((4*c+3)/1461);e=c-int((1461*d)/4);m=int((5*e+2)/153);day=e-int((153*m+2)/5)+1;mon=m+3-12*int(m/10);yr=100*b+d-4800+int(m/10);return sprintf("%04d-%02d-%02d",yr,mon,day)}
+        BEGIN{
+            split(H,hp,":"); split(DS,dp,":")
+            lt=Y; if((hp[1]*60+hp[2])<(dp[1]*60+dp[2])) lt=jdn_to_ymd(ymd_to_jdn(Y)-1)
+            if(T=="today"||T=="") print lt
+            else if(T=="yesterday") print jdn_to_ymd(ymd_to_jdn(lt)-1)
+            else if(T=="tomorrow") print jdn_to_ymd(ymd_to_jdn(lt)+1)
+            else print T
+        }')
+
+    snapshot_save
+    _now_iso=$(date +%Y-%m-%dT%H:%M)
+    _tmp="$LOGS_FILE.tmp"
+    awk -F'\t' -v d="$_resolved_date" -v b="$_bid" '!( $1 == d && $2 == b )' "$LOGS_FILE" > "$_tmp"
+    printf "%s\t%s\t%s\t%s\n" "$_resolved_date" "$_bid" "$_st" "$_now_iso" >> "$_tmp"
+    mv "$_tmp" "$LOGS_FILE"
+    do_auto_export
+    echo "✓ [$_resolved_date] '$_bid' -> $_st olarak işaretlendi."
+}
+
+cmd_grade() {
+    _tdate="${1:-today}"
+    _rows=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="resolve_tsv")
+    if [ -z "$_rows" ]; then
+        echo "Bu tarih için blok bulunamadı."
+        return 0
+    fi
+    _resolved_date=$(awk -v Y="$NOW_YMD" -v H="$NOW_HHMM" -v DS="$DAY_START" -v T="$_tdate" '
+        function ymd_to_jdn(ymd, p,y,m,d,a,y2,m2){split(ymd,p,"-");y=p[1]+0;m=p[2]+0;d=p[3]+0;a=int((14-m)/12);y2=y+4800-a;m2=m+12*a-3;return d+int((153*m2+2)/5)+365*y2+int(y2/4)-int(y2/100)+int(y2/400)-32045}
+        function jdn_to_ymd(j, a,b,c,d,e,m,day,mon,yr){a=j+32044;b=int((4*a+3)/146097);c=a-int((146097*b)/4);d=int((4*c+3)/1461);e=c-int((1461*d)/4);m=int((5*e+2)/153);day=e-int((153*m+2)/5)+1;mon=m+3-12*int(m/10);yr=100*b+d-4800+int(m/10);return sprintf("%04d-%02d-%02d",yr,mon,day)}
+        BEGIN{
+            split(H,hp,":"); split(DS,dp,":")
+            lt=Y; if((hp[1]*60+hp[2])<(dp[1]*60+dp[2])) lt=jdn_to_ymd(ymd_to_jdn(Y)-1)
+            if(T=="today"||T=="") print lt
+            else if(T=="yesterday") print jdn_to_ymd(ymd_to_jdn(lt)-1)
+            else print T
+        }')
+    echo "📝 Günün Karnesi Puanlama ($_resolved_date)"
+    echo "   [d] Tamamlandı  [s] Atlandı  [p] Kısmi  [Enter] Atla/Değiştirme"
+    echo "$_rows" | while IFS='	' read -r _id _title _cat _s _e _flex _st _sm _em _dur; do
+        printf "  %-8s %s-%s  %-30s (mevcut: %s) > " "$_id" "$_s" "$_e" "$_title" "$_st"
+        read -r _ans </dev/tty || _ans=""
+        case "$_ans" in
+            d|D|1) cmd_log_status "done" "$_id" --date "$_resolved_date" >/dev/null ;;
+            s|S|0) cmd_log_status "skip" "$_id" --date "$_resolved_date" >/dev/null ;;
+            p|P)   cmd_log_status "partial" "$_id" --date "$_resolved_date" >/dev/null ;;
+        esac
+    done
+    run_awk -v TARGET_YMD="$_resolved_date" -v SCOPE="today" -v CMD="report"
+}
+
+cmd_add() {
+    _title=""; _start=""; _end=""; _id=""; _cat="genel"; _flex="flex"
+    _min="30"; _pri="3"; _scope="date"; _tdate="today"; _rec=""; _mode=""; _yes="0"
+
+    if [ $# -eq 0 ]; then
+        printf "Blok Başlığı: "; read -r _title
+        printf "Başlangıç (HH:MM): "; read -r _start
+        printf "Bitiş (HH:MM veya süre örn. 90m, 2h): "; read -r _end
+        printf "Kısa ID (boş=otomatik): "; read -r _id
+        printf "Kategori (rutin/yks/zss/spor/ev/genel) [genel]: "; read -r _cat_in
+        [ -n "$_cat_in" ] && _cat="$_cat_in"
+        printf "Esneklik (fixed/flex/opt) [flex]: "; read -r _flex_in
+        [ -n "$_flex_in" ] && _flex="$_flex_in"
+        printf "Kapsam (today/week/daily/weekdays) [today]: "; read -r _sc_in
+        case "$_sc_in" in
+            week) _scope="week" ;;
+            daily|weekdays|weekends) _scope="all"; _rec="$_sc_in" ;;
+            *) _scope="date" ;;
+        esac
+    else
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --id) _id="$2"; shift 2 ;;
+                --cat|-c) _cat="$2"; shift 2 ;;
+                --flex|-f) _flex="$2"; shift 2 ;;
+                --min) _min="$2"; shift 2 ;;
+                --pri) _pri="$2"; shift 2 ;;
+                --date|-d) _tdate="$2"; _scope="date"; shift 2 ;;
+                --once) _scope="date"; shift ;;
+                --week) _scope="week"; shift ;;
+                --all) _scope="all"; _rec="${_rec:-daily}"; shift ;;
+                --rec) _scope="all"; _rec="$2"; shift 2 ;;
+                --mode|-m) _mode="$2"; shift 2 ;;
+                --yes|-y) _yes="1"; shift ;;
+                *)
+                    if [ -z "$_title" ]; then _title="$1"
+                    elif [ -z "$_start" ]; then _start="$1"
+                    elif [ -z "$_end" ]; then _end="$1"
+                    fi
+                    shift ;;
+            esac
+        done
+    fi
+
+    if [ -z "$_title" ] || [ -z "$_start" ] || [ -z "$_end" ]; then
+        echo "Kullanım: day add \"Başlık\" HH:MM HH:MM|Süre [--id ID] [--flex fixed|flex|opt] [--mode shift|squeeze|overwrite]"
+        return 1
+    fi
+
+    case "$_end" in
+        *:*) ;;
+        *) _dm=$(parse_dur_min "$_end"); _end=$(hhmm_add_min "$_start" "$_dm") ;;
+    esac
+
+    [ -z "$_id" ] && _id=$(slugify_id "$_title")
+
+    if [ "$_scope" = "all" ]; then
+        snapshot_save
+        printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t1\n" \
+            "$_id" "$_title" "$_cat" "${_rec:-daily}" "$_start" "$_end" "$_flex" "$_min" "$_pri" >> "$BLOCKS_FILE"
+        do_auto_export
+        echo "✓ Kalıcı şablona eklendi: [$_id] $_title ($_start-$_end, ${_rec:-daily})"
+        return 0
+    fi
+
+    _resolved_date=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today")
+    _ovr_scope="date:$_resolved_date"
+    if [ "$_scope" = "week" ]; then
+        _wk=$(awk -v Y="$_resolved_date" '
+            function ymd_to_jdn(ymd, p,y,m,d,a,y2,m2){split(ymd,p,"-");y=p[1]+0;m=p[2]+0;d=p[3]+0;a=int((14-m)/12);y2=y+4800-a;m2=m+12*a-3;return d+int((153*m2+2)/5)+365*y2+int(y2/4)-int(y2/100)+int(y2/400)-32045}
+            function jdn_to_ymd(j, a,b,c,d,e,m,day,mon,yr){a=j+32044;b=int((4*a+3)/146097);c=a-int((146097*b)/4);d=int((4*c+3)/1461);e=c-int((1461*d)/4);m=int((5*e+2)/153);day=e-int((153*m+2)/5)+1;mon=m+3-12*int(m/10);yr=100*b+d-4800+int(m/10);return sprintf("%04d-%02d-%02d",yr,mon,day)}
+            function jdn_to_dow(j){return (j%7)+1}
+            BEGIN{j=ymd_to_jdn(Y);thu=j+(4-jdn_to_dow(j));split(jdn_to_ymd(thu),p,"-");y=p[1]+0;j4=ymd_to_jdn(sprintf("%04d-01-04",y));w1=j4-(jdn_to_dow(j4)-1);printf "%04d-W%02d",y,int((j-w1)/7)+1}')
+        _ovr_scope="week:$_wk"
+    fi
+
+    if [ -z "$_mode" ]; then
+        _mode="shift"
+        if [ "$_yes" != "1" ]; then
+            run_awk -v TARGET_YMD="$_resolved_date" -v SCOPE="$_ovr_scope" -v MODE="$_mode" \
+                -v P_ID="$_id" -v P_TITLE="$_title" -v P_CAT="$_cat" -v P_START="$_start" -v P_END="$_end" \
+                -v P_FLEX="$_flex" -v P_MIN="$_min" -v P_PRI="$_pri" -v APPLY="0" -v CMD="plan_add"
+            printf "\nÇözüm modu: [S]hift (Kaydır) / [C]ompress (Sıkıştır) / [O]verwrite (Üzerine Yaz) / [I]ptal [S]: "
+            read -r _ans
+            case "$_ans" in
+                o|O) _mode="overwrite" ;;
+                c|C) _mode="squeeze" ;;
+                i|I) echo "İptal edildi."; return 0 ;;
+                *)   _mode="shift" ;;
+            esac
+        fi
+    fi
+
+    snapshot_save
+    run_awk -v TARGET_YMD="$_resolved_date" -v SCOPE="$_ovr_scope" -v MODE="$_mode" \
+        -v P_ID="$_id" -v P_TITLE="$_title" -v P_CAT="$_cat" -v P_START="$_start" -v P_END="$_end" \
+        -v P_FLEX="$_flex" -v P_MIN="$_min" -v P_PRI="$_pri" -v APPLY="1" -v CMD="plan_add"
+    do_auto_export
+}
+
+cmd_replace() {
+    if [ $# -lt 3 ]; then
+        echo "Kullanım: day replace <hedef_id> \"Yeni Başlık\" <süre_örn_2h> [--id yeni_id] [--mode shift|squeeze|overwrite] [--yes]"
+        return 1
+    fi
+    _tid="$1"; _ntitle="$2"; _dur_raw="$3"; shift 3
+    _nid=$(slugify_id "$_ntitle")
+    _mode="shift"; _flex="flex"; _tdate="today"; _yes="0"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --id) _nid="$2"; shift 2 ;;
+            --mode|-m) _mode="$2"; shift 2 ;;
+            --flex|-f) _flex="$2"; shift 2 ;;
+            --date|-d) _tdate="$2"; shift 2 ;;
+            --yes|-y) _yes="1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    _dur=$(parse_dur_min "$_dur_raw")
+    _resolved_date=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today")
+    if [ "$_yes" != "1" ]; then
+        run_awk -v TARGET_YMD="$_resolved_date" -v SCOPE="date:$_resolved_date" -v MODE="$_mode" \
+            -v P_TID="$_tid" -v P_ID="$_nid" -v P_TITLE="$_ntitle" -v P_DUR="$_dur" -v P_FLEX="$_flex" \
+            -v APPLY="0" -v CMD="plan_replace"
+        printf "\nOnaylıyor musunuz? [E/h]: "
+        read -r _ans
+        case "$_ans" in n|N|h|H) echo "İptal edildi."; return 0 ;; esac
+    fi
+    snapshot_save
+    run_awk -v TARGET_YMD="$_resolved_date" -v SCOPE="date:$_resolved_date" -v MODE="$_mode" \
+        -v P_TID="$_tid" -v P_ID="$_nid" -v P_TITLE="$_ntitle" -v P_DUR="$_dur" -v P_FLEX="$_flex" \
+        -v APPLY="1" -v CMD="plan_replace"
+    do_auto_export
+}
+
+cmd_cancel() {
+    _bid=""; _scope="date"; _tdate="today"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --today) _scope="date"; shift ;;
+            --week)  _scope="week"; shift ;;
+            --all)   _scope="all"; shift ;;
+            --date|-d) _tdate="$2"; _scope="date"; shift 2 ;;
+            *) _bid="$1"; shift ;;
+        esac
+    done
+    if [ -z "$_bid" ]; then
+        echo "Kullanım: day cancel <blok_id> [--today|--week|--all|--date YYYY-MM-DD]"
+        return 1
+    fi
+    snapshot_save
+    if [ "$_scope" = "all" ]; then
+        _tmp="$BLOCKS_FILE.tmp"
+        awk -F'\t' -v OFS='\t' -v id="$_bid" '{ if ($1 == id) $10 = "0"; print }' "$BLOCKS_FILE" > "$_tmp"
+        mv "$_tmp" "$BLOCKS_FILE"
+        echo "✓ '$_bid' tüm zamanlar için kalıcı olarak kaldırıldı."
+    elif [ "$_scope" = "week" ]; then
+        _resolved_date=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today")
+        _wk=$(awk -v Y="$_resolved_date" '
+            function ymd_to_jdn(ymd, p,y,m,d,a,y2,m2){split(ymd,p,"-");y=p[1]+0;m=p[2]+0;d=p[3]+0;a=int((14-m)/12);y2=y+4800-a;m2=m+12*a-3;return d+int((153*m2+2)/5)+365*y2+int(y2/4)-int(y2/100)+int(y2/400)-32045}
+            function jdn_to_ymd(j, a,b,c,d,e,m,day,mon,yr){a=j+32044;b=int((4*a+3)/146097);c=a-int((146097*b)/4);d=int((4*c+3)/1461);e=c-int((1461*d)/4);m=int((5*e+2)/153);day=e-int((153*m+2)/5)+1;mon=m+3-12*int(m/10);yr=100*b+d-4800+int(m/10);return sprintf("%04d-%02d-%02d",yr,mon,day)}
+            function jdn_to_dow(j){return (j%7)+1}
+            BEGIN{j=ymd_to_jdn(Y);thu=j+(4-jdn_to_dow(j));split(jdn_to_ymd(thu),p,"-");y=p[1]+0;j4=ymd_to_jdn(sprintf("%04d-01-04",y));w1=j4-(jdn_to_dow(j4)-1);printf "%04d-W%02d",y,int((j-w1)/7)+1}')
+        printf "week:%s\tcancel\t%s\t-\t-\t-\t-\t-\t-\t0\t0\n" "$_wk" "$_bid" >> "$OVR_FILE"
+        echo "✓ '$_bid' bu hafta ($_wk) için iptal edildi."
+    else
+        _resolved_date=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today")
+        printf "date:%s\tcancel\t%s\t-\t-\t-\t-\t-\t-\t0\t0\n" "$_resolved_date" "$_bid" >> "$OVR_FILE"
+        echo "✓ '$_bid' $_resolved_date günü için iptal edildi."
+    fi
+    do_auto_export
+}
+
+cmd_shift_day() {
+    _delta_raw="${1:-+60}"; shift || true
+    _yes="0"
+    [ "${1:-}" = "--yes" ] || [ "${1:-}" = "-y" ] && _yes="1"
+    _sign=1
+    case "$_delta_raw" in
+        -*) _sign=-1; _delta_raw=${_delta_raw#-} ;;
+        +*) _delta_raw=${_delta_raw#+} ;;
+    esac
+    _dmin=$(parse_dur_min "$_delta_raw")
+    _dmin=$((_sign * _dmin))
+    _resolved_date=$(run_awk -v TARGET_YMD="today" -v CMD="logical_today")
+    if [ "$_yes" != "1" ]; then
+        run_awk -v TARGET_YMD="$_resolved_date" -v DELTA="$_dmin" -v APPLY="0" -v CMD="shift_day"
+        printf "\nBu kaydırmayı uygulamak istiyor musunuz? [E/h]: "
+        read -r _ans
+        case "$_ans" in n|N|h|H) echo "İptal edildi."; return 0 ;; esac
+    fi
+    snapshot_save
+    run_awk -v TARGET_YMD="$_resolved_date" -v DELTA="$_dmin" -v APPLY="1" -v CMD="shift_day"
+    do_auto_export
+}
+
+cmd_wakeup() {
+    _wake="${1:-}"
+    if [ -z "$_wake" ]; then
+        echo "Kullanım: day wakeup <HH:MM> (örn: day wakeup 10:00)"
+        return 1
+    fi
+    shift
+    _delta=$(awk -v ds="$DAY_START" -v wk="$_wake" 'BEGIN{
+        split(ds, a, ":"); split(wk, b, ":")
+        print ((b[1]+0)*60 + (b[2]+0)) - ((a[1]+0)*60 + (a[2]+0))
+    }')
+    cmd_shift_day "$_delta" "$@"
+}
+
+cmd_todo() {
+    _sub="${1:-list}"
+    [ $# -gt 0 ] && shift
+    case "$_sub" in
+        add)
+            _title="${1:-}"; [ $# -gt 0 ] && shift
+            _bid="-"; _tdate="today"
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --block|-b) _bid="$2"; shift 2 ;;
+                    --date|-d)  _tdate="$2"; shift 2 ;;
+                    --any)      _tdate="any"; shift ;;
+                    *) shift ;;
+                esac
+            done
+            if [ -z "$_title" ]; then
+                echo "Kullanım: day todo add \"Görev\" [--block blok_id] [--date YYYY-MM-DD|--any]"
+                return 1
+            fi
+            [ "$_tdate" != "any" ] && _tdate=$(run_awk -v TARGET_YMD="$_tdate" -v CMD="logical_today")
+            snapshot_save
+            _n=$(awk 'END{print NR}' "$TODOS_FILE")
+            _tid="t$_n"
+            printf "%s\t%s\t%s\t%s\t0\n" "$_tid" "$_tdate" "$_bid" "$_title" >> "$TODOS_FILE"
+            do_auto_export
+            echo "✓ Görev eklendi [$_tid]: $_title (blok: $_bid, tarih: $_tdate)"
+            ;;
+        done)
+            _tid="${1:-}"
+            if [ -z "$_tid" ]; then echo "Kullanım: day todo done <tid>"; return 1; fi
+            snapshot_save
+            _tmp="$TODOS_FILE.tmp"
+            awk -F'\t' -v OFS='\t' -v id="$_tid" '{ if ($1 == id) $5 = "1"; print }' "$TODOS_FILE" > "$_tmp"
+            mv "$_tmp" "$TODOS_FILE"
+            do_auto_export
+            echo "✓ Görev tamamlandı: $_tid"
+            ;;
+        rm)
+            _tid="${1:-}"
+            if [ -z "$_tid" ]; then echo "Kullanım: day todo rm <tid>"; return 1; fi
+            snapshot_save
+            _tmp="$TODOS_FILE.tmp"
+            awk -F'\t' -v id="$_tid" '$1 != id' "$TODOS_FILE" > "$_tmp"
+            mv "$_tmp" "$TODOS_FILE"
+            do_auto_export
+            echo "✓ Görev silindi: $_tid"
+            ;;
+        list|*)
+            awk -F'\t' '!/^#/ && NF>=5 { printf "  [%s] %-4s %-10s %-10s %s\n", ($5==1?"✓":" "), $1, $2, ($3=="-"?"(bağımsız)":$3), $4 }' "$TODOS_FILE"
+            ;;
+    esac
+}
+
+cmd_init() {
+    _preset=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --preset) _preset=1; shift ;;
+            *) shift ;;
+        esac
+    done
+    ensure_data_dir
+    if [ "$_preset" = "1" ] && [ -f "$PRESET_FILE" ]; then
+        cp "$PRESET_FILE" "$BLOCKS_FILE"
+        echo "✓ Hazır 09:00-00:30 haftalık şablon yüklendi ($BLOCKS_FILE)."
+    fi
+    do_auto_export
+    echo "✓ Veri dizini hazır: $DATA_DIR"
+}
+
+cmd_sync() {
+    do_auto_export
+    echo "✓ Dışa aktarımlar güncellendi: $EXPORT_DIR"
+    if [ -d "$DATA_DIR/.git" ]; then
+        (cd "$DATA_DIR" && git add -A && git commit -m "day sync: $NOW_YMD $NOW_HHMM" >/dev/null 2>&1 || true)
+        if (cd "$DATA_DIR" && git remote >/dev/null 2>&1 && [ -n "$(git remote)" ]); then
+            (cd "$DATA_DIR" && git push >/dev/null 2>&1 && echo "✓ Git uzak deposuna gönderildi.") || echo "! Git push başarısız (çevrimdışı olabilirsiniz)."
+        fi
+    fi
+}
+
+cmd_menu() {
+    while true; do
+        echo ""
+        echo "=== Akıllı Program Menüsü ==="
+        echo " 1) Bugünü Göster (day)"
+        echo " 2) Haftayı Göster (week)"
+        echo " 3) Yeni Blok Ekle (add)"
+        echo " 4) Blok Tamamlandı İşaretle (done)"
+        echo " 5) Günün Karnesini Puanla (grade)"
+        echo " 6) Görev (Todo) Ekle"
+        echo " 7) Geç Kalkış / Günü Kaydır (wakeup)"
+        echo " 8) Rapor / Karne (report)"
+        echo " 9) Dışa Aktar & Senkronize Et (sync)"
+        echo " h) Ayrıntılı Yardım & Senaryolar (help)"
+        echo " 0) Çıkış"
+        printf "Seçiminiz: "
+        read -r _ch || break
+        case "$_ch" in
+            1) run_awk -v CMD="view_day" ;;
+            2) run_awk -v CMD="view_week" ;;
+            3) cmd_add ;;
+            4) printf "Blok ID: "; read -r _bid; cmd_log_status "done" "$_bid" ;;
+            5) cmd_grade "today" ;;
+            6) printf "Görev: "; read -r _gt; printf "Bağlı Blok ID (boş=bağımsız): "; read -r _gb
+               if [ -n "$_gb" ]; then cmd_todo add "$_gt" --block "$_gb"; else cmd_todo add "$_gt"; fi ;;
+            7) printf "Kalkış saati (HH:MM, örn 10:00): "; read -r _wk; cmd_wakeup "$_wk" ;;
+            8) run_awk -v SCOPE="week" -v CMD="report" ;;
+            9) cmd_sync ;;
+            h|H|\?) cmd_help ;;
+            0|q|Q) break ;;
+        esac
+    done
+}
+
+cmd_help() {
+    _topic="${1:-all}"
+    case "$_topic" in
+        add)
+            cat <<'EOF'
+YARDIM: day add — Yeni Blok Ekleme ve Çakışma Çözümü
+
+KULLANIM:
+  day add                                   Etkileşimli adım adım sihirbazı açar
+  day add "Başlık" <Başlangıç> <Bitiş|Süre> [SEÇENEKLER]
+
+SEÇENEKLER:
+  --id <id>          Blok için kısa kimlik (boş bırakılırsa otomatik üretilir)
+  --cat <kategori>   rutin | yks | zss | spor | ev | genel
+  --flex <tip>       fixed (sabit, kaymaz) | flex (kayabilir/daralabilir) | opt (ertelenebilir)
+  --min <dk>         Sıkıştırma sırasında düşülebilecek en kısa süre (varsayılan: 30)
+  --once             Sadece bugün (veya --date ile belirtilen gün) için ekle
+  --week             Sadece bu hafta için ekle
+  --all / --rec <k>  Kalıcı şablona ekle (daily, weekdays, weekends, mon,wed,fri)
+  --mode <mod>       Çakışma modu: shift (kaydır) | squeeze (sıkıştır) | overwrite (üzerine yaz)
+  --yes              Önizleme onayı sormadan uygula
+
+GERÇEK SENARYOLAR:
+  1) Acil sabit toplantı ekle ve sonraki esnek blokları kaydır:
+     day add "Acil Toplantı" 14:00 15:00 --id toplanti --flex fixed --mode shift
+  2) Bugüne 45 dk esnek okuma ekle, diğer esnek blokları sıkıştırarak sığdır:
+     day add "Makale Oku" 16:00 45m --flex flex --mode squeeze
+  3) Her Pazartesi-Çarşamba-Cuma kalıcı blok ekle:
+     day add "İngilizce" 20:00 1h --all --rec mon,wed,fri
+EOF
+            ;;
+        replace)
+            cat <<'EOF'
+YARDIM: day replace — Mevcut Bloğu Değiştirme ve Akıllı Taşma Yönetimi
+
+KULLANIM:
+  day replace <hedef_id> "Yeni Başlık" <Süre> [SEÇENEKLER]
+
+AÇIKLAMA:
+  Belirtilen bloğu o gün için çıkarır, aynı başlangıç saatine yeni bloğu yerleştirir.
+  Yeni blok eskisinden uzunsa, taşan süreyi uyku kilidini (00:30) aşmadan sonraki
+  esnek bloklara kaydırır (shift) veya daraltarak sığdırır (squeeze).
+
+ÖRNEK SENARYOLAR:
+  1) 1 saatlik spor yerine 2 saatlik dans dersi koy, kalan blokları kaydır:
+     day replace spor "Dans Dersi" 2h --id dans --mode shift
+  2) Temizlik yerine 90 dk alışveriş koy, sonraki blokları sıkıştır:
+     day replace temiz "Market" 90m --mode squeeze
+EOF
+            ;;
+        wakeup|shift-day)
+            cat <<'EOF'
+YARDIM: day wakeup / day shift-day — Geç Kalkış ve Uyku Kilidi Koruması
+
+KULLANIM:
+  day wakeup <HH:MM> [--yes]       Yeni kalkış saatine göre günü kaydırır
+  day shift-day <+60|-30|+1h>      Günü belirtilen süre kadar kaydırır
+
+AKILLI DAVRANIŞ:
+  Örneğin gece geç uyuyup 09:00 yerine 10:00'da kalktığınızda:
+    day wakeup 10:00
+  Tüm esnek blokları +1 saat kaydırır; ancak 00:30 Uyku Kilidi (sleep_lock) sınırına
+  çarpan blokları otomatik olarak min_dur sınırına kadar dengeleyerek 8+ saat uyku
+  penceresini korur. Hata yaparsanız `day undo` ile geri alabilirsiniz.
+EOF
+            ;;
+        done|grade|report)
+            cat <<'EOF'
+YARDIM: day done / grade / report — Günün Karnesi ve İlerleme Takibi
+
+KULLANIM:
+  day done <id> [--date D]      Bloğu tamamlandı işaretler (yesterday veya YYYY-MM-DD destekli)
+  day skip <id> [--date D]      Bloğu atlandı işaretler
+  day partial <id> [--date D]   Bloğu kısmi tamamlandı işaretler
+  day grade [D]                 Belirtilen günün tüm bloklarını satır satır puanlar
+  day report [--today|--week|--all]  Günlük, haftalık veya tüm zamanlar karnesini gösterir
+
+ÖRNEK SENARYOLAR:
+  • Dünkü unutulan blokları geriye dönük puanlamak için:
+    day grade yesterday
+  • Haftalık kategori başarısını (YKS, ZSS, Spor vb.) görmek için:
+    day report --week
+EOF
+            ;;
+        todo)
+            cat <<'EOF'
+YARDIM: day todo — Blok İlişkili ve Bağımsız Görevler
+
+KULLANIM:
+  day todo add "Görev" [--block <id>] [--date D|--any]
+  day todo done <tid>
+  day todo rm <tid>
+  day todo [list]
+
+ÖRNEK SENARYOLAR:
+  1) Spor bloğunun altında görünecek görev ekle:
+     day todo add "50 şınav" --block spor
+  2) Herhangi bir bloğa bağlı olmayan bağımsız görev ekle:
+     day todo add "XXX şiirini oku"
+  3) Görevi tamamla:
+     day todo done t1
+EOF
+            ;;
+        sync|export)
+            cat <<'EOF'
+YARDIM: day export / day sync — Çoklu Cihaz Erişimi (PC Kapalıyken)
+
+KULLANIM:
+  day export    $DAY_DATA_DIR/exports/ altına TODAY.md, WEEK.md, index.html, schedule.ics üretir
+  day sync      Dışa aktarır ve $DAY_DATA_DIR bir Git reposuysa otomatik commit + push yapar
+
+TELEFON / TABLET ERİŞİMİ:
+  • Google Drive / iCloud: Kurulumda veri klasörünü Drive klasörü seçin. Telefondan
+    exports/index.html veya exports/TODAY.md dosyasını açarak canlı programı görün.
+  • GitHub Mobil: `day sync` sonrası özel GitHub reponuzda README.md anlık güncellenir.
+  • Takvim Uygulaması: exports/schedule.ics dosyasını Apple/Google Takvim'e aktarın.
+EOF
+            ;;
+        *)
+            cat <<'EOF'
+day — Akıllı Terminal Program Yöneticisi (Zsh & Bash uyumlu, Sıfır Bağımlılık)
+
+TEMEL KOMUTLAR:
+  day [now] [--date D]          Aktif bloğu, kalan süreyi, tabloyu, todo'ları ve karneyi gösterir
+  day week                      7 günlük haftalık özeti gösterir
+  day menu                      Etkileşimli numaralı menüyü açar
+
+PLANLAMA VE AKILLI DÜZENLEME:
+  day add [...]                 Yeni blok ekle (çakışmada shift / squeeze / overwrite)
+  day replace <id> "Ad" <süre>  Bloğu değiştir ve taşmayı uyku kilidine göre kaydır
+  day cancel <id> [--today|--week|--all]   Gün, hafta veya tüm zamanlar için iptal et
+  day wakeup <HH:MM>            Geç kalkışta günü kaydır ve 00:30 uyku kilidini koru
+  day shift-day <+1h|-30m>      Günü belirtilen süre kadar kaydır
+  day gaps [dk] / day fit <dk>  Gündeki uygun boş zaman aralıklarını bul
+  day undo                      Son değişikliği geri al (son 10 adım)
+
+KARNE VE GÖREVLER (TODO):
+  day done|skip|partial <id> [--date D]    Bloğu işaretle (geriye dönük tarih destekli)
+  day grade [D]                 Günü satır satır puanla (örn: day grade yesterday)
+  day report [--today|--week|--all]        Günlük / haftalık / tüm zamanlar karnesi
+  day todo add "Görev" [--block id]        Blok ilişkili veya bağımsız görev ekle
+  day todo done <tid>           Görevi tamamlandı işaretle
+
+ÇOKLU CİHAZ VE KURULUM:
+  day export / day sync         TODAY.md, WEEK.md, index.html, schedule.ics üret & Git push
+  day init [--preset]           Veri dizinini ve 09:00-00:30 şablonunu kur
+
+AYRINTILI KONU YARDIMI:
+  day help <konu>   Konular: add | replace | wakeup | grade | report | todo | sync
+EOF
+            ;;
+    esac
+}
+
+ensure_data_dir
+
+_cmd="${1:-now}"
+[ $# -gt 0 ] && shift
+
+# Global --no-color desteği
+case " $* " in
+    *" --no-color "*) USE_COLOR="0" ;;
+esac
+
+case "$_cmd" in
+    now|today)
+        _tdate="today"
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --date|-d) _tdate="$2"; shift 2 ;;
+                --no-color) USE_COLOR="0"; shift ;;
+                *) shift ;;
+            esac
+        done
+        run_awk -v TARGET_YMD="$_tdate" -v CMD="view_day"
+        ;;
+    prompt)   run_awk -v CMD="prompt" ;;
+    week)     run_awk -v CMD="view_week" ;;
+    gaps|fit) _mg=$(parse_dur_min "${1:-15}"); run_awk -v MIN_GAP="$_mg" -v CMD="gaps" ;;
+    add)      cmd_add "$@" ;;
+    replace)  cmd_replace "$@" ;;
+    cancel|rm) cmd_cancel "$@" ;;
+    shift-day) cmd_shift_day "$@" ;;
+    wakeup)   cmd_wakeup "$@" ;;
+    done)     cmd_log_status "done" "$@" ;;
+    skip)     cmd_log_status "skip" "$@" ;;
+    partial)  cmd_log_status "partial" "$@" ;;
+    grade)    cmd_grade "$@" ;;
+    report)
+        _sc="today"
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --week|-w) _sc="week"; shift ;;
+                --all|-a)  _sc="all"; shift ;;
+                --today)   _sc="today"; shift ;;
+                *) shift ;;
+            esac
+        done
+        run_awk -v SCOPE="$_sc" -v CMD="report"
+        ;;
+    todo)     cmd_todo "$@" ;;
+    undo)     cmd_undo ;;
+    export)   do_auto_export; echo "✓ Dışa aktarıldı: $EXPORT_DIR" ;;
+    sync)     cmd_sync ;;
+    init)     cmd_init "$@" ;;
+    menu)     cmd_menu ;;
+    help|-h|--help) cmd_help "${1:-all}" ;;
+    *)        echo "Bilinmeyen komut: $_cmd (yardım için: day help)"; exit 1 ;;
+esac
+

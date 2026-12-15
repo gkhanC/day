@@ -1,0 +1,12 @@
+# id	title	category	recurrence	start	end	flex	min_dur	priority	active
+sabah	Sabah Rutini (Kahve & Köpekler)	rutin	daily	09:00	10:15	flex	45	2	1
+yks	YKS Bloğu	yks	daily	10:15	12:45	flex	90	1	1
+ogle	Öğle Yemeği & Mola	rutin	daily	12:45	13:30	flex	30	3	1
+zss1_pt	ZSS Derin Çalışma — Blok 1	zss	mon,tue	13:30	15:00	flex	90	1	1
+zss1	ZSS Derin Çalışma — Blok 1	zss	wed,thu,fri,sat,sun	13:30	15:30	flex	90	1	1
+temiz_pt	Temizlik (Derin)	ev	mon,tue	15:00	16:00	flex	30	3	1
+temiz	Temizlik (Bakım)	ev	wed,thu,fri,sat,sun	15:30	16:00	flex	20	4	1
+spor	Spor + Duş	spor	daily	16:00	18:00	flex	60	2	1
+aksam	Akşam Öğünü, Köpekler & Seans	rutin	daily	18:00	19:30	flex	60	2	1
+zss2	ZSS Derin Çalışma — Blok 2	zss	daily	19:30	23:30	flex	120	1	1
+uyku	Kapanış & Uyku Kilidi	uyku	daily	23:30	00:30	lock	60	1	1
