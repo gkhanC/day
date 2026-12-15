@@ -27,20 +27,60 @@ Ana bilgisayarınızın açık kalmasına **gerek yoktur**. `day`, her değişik
 2. Evden çıktığınızda ve ana PC kapalıyken telefondan/tabletten **Google Drive** uygulamasını veya tarayıcıyı açıp `day-schedule/exports/index.html` veya `TODAY.md` dosyasına dokunun. Canlı programınız her zaman günceldir.
 
 ### Yöntem B: Özel GitHub Reposu ile (`day sync`)
-1. GitHub'da özel (private) bir repo oluşturun (örn. `my-schedule`).
-2. Veri klasörünüzü bu repoya bağlayın:
+1. GitHub'da özel (private) bir repo oluşturun (örn. `my-schedule`) veya `gh` CLI ile açın:
    ```sh
    cd "$DAY_DATA_DIR"
-   git init && git remote add origin git@github.com:KULLANICI/my-schedule.git
+   git init
+   gh repo create my-schedule --private --source=. --remote=origin --push
    ```
-3. Programda değişiklik yaptıktan sonra `day sync` çalıştırın. `TODAY.md` otomatik olarak `README.md` dosyasına kopyalanır ve GitHub'a gönderilir.
-4. Telefondan **GitHub Mobile** uygulamasını veya tarayıcıyı açtığınızda reponun ana sayfasında doğrudan bugünün tablosunu görürsünüz.
+   *(Manuel açtıysanız: `git remote add origin git@github.com:KULLANICI/my-schedule.git`)*
+2. Programda değişiklik yaptıktan sonra `day sync` çalıştırın. `TODAY.md` otomatik olarak `README.md` dosyasına kopyalanır ve GitHub'a gönderilir.
+3. Telefondan **GitHub Mobile** uygulamasını veya tarayıcıyı açtığınızda reponun ana sayfasında doğrudan bugünün tablosunu görürsünüz.
 
 ### Yöntem C: Telefonun Takvim Uygulamasına Aktarma (`.ics`)
-`exports/schedule.ics` dosyasını Drive üzerinden telefonunuzda açarak Apple Takvim veya Google Takvim'e tek dokunuşla ekleyebilirsiniz.
+`exports/schedule.ics` dosyasını Drive veya iOS Dosyalar üzerinden telefonunuzda açarak **Apple Takvim** veya **Google Takvim**'e tek dokunuşla ekleyebilirsiniz.
 
-### Yöntem D: MacBook veya Android (Termux) Üzerinde Doğrudan Kullanım
-Android'de **Termux** veya MacBook'ta **Zsh** üzerinden aynı `day` betiğini kurup `DAY_DATA_DIR` yolunu ortak bulut/git klasörüne yönlendirerek tüm cihazlardan hem okuyabilir hem düzenleyebilirsiniz.
+### Yöntem D: iOS (iPhone / iPad) Üzerinde Doğrudan Çalıştırma (`iSH Shell`)
+App Store'dan ücretsiz **iSH Shell** uygulamasını kurarak iPhone/iPad üzerinden `day` komutlarını çalıştırabilir ve PC ile senkronize kalabilirsiniz:
+1. iSH Shell içinde bağımlılıkları kurun:
+   ```sh
+   apk add git zsh gawk make openssh
+   ```
+2. `day` programını kurun:
+   ```sh
+   git clone https://github.com/gkhanC/day.git ~/day
+   cd ~/day && make PREFIX=/usr install
+   ```
+3. Kişisel veri reponuzu telefona çekin *(iSH içinde `ssh-keygen` ile ürettiğiniz anahtarı GitHub hesabınıza ekleyin)*:
+   ```sh
+   git clone git@github.com:KULLANICI/my-schedule.git ~/.local/share/day
+   ```
+4. Telefondan günlük kullanım:
+   ```sh
+   git -C ~/.local/share/day pull && day
+   day done spor && day sync
+   ```
+*(Alternatif olarak iOS'ta **Working Copy** uygulaması ile de Git reponuzu yönetebilirsiniz.)*
+
+### Yöntem E: Android (Termux) Üzerinde Doğrudan Çalıştırma
+1. F-Droid veya GitHub Releases üzerinden **Termux** kurun ve gerekli paketleri yükleyin:
+   ```sh
+   pkg update && pkg install git zsh gawk make openssh
+   ```
+2. `day` programını kurun:
+   ```sh
+   git clone https://github.com/gkhanC/day.git ~/day
+   cd ~/day && make PREFIX="$PREFIX" install
+   ```
+3. Kişisel veri reponuzu telefona çekin:
+   ```sh
+   git clone git@github.com:KULLANICI/my-schedule.git ~/.local/share/day
+   ```
+4. Telefondan günlük kullanım:
+   ```sh
+   git -C ~/.local/share/day pull && day
+   day done spor && day sync
+   ```
 
 ---
 

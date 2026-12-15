@@ -33,10 +33,25 @@ day init --preset
 ./install.sh
 ```
 
+### Mobil Kurulum (iOS & Android)
+- **iOS (iPhone / iPad — iSH Shell)**:
+  ```sh
+  apk add git zsh gawk make openssh
+  git clone https://github.com/gkhanC/day.git ~/day
+  cd ~/day && make PREFIX=/usr install
+  ```
+- **Android (Termux)**:
+  ```sh
+  pkg update && pkg install git zsh gawk make openssh
+  git clone https://github.com/gkhanC/day.git ~/day
+  cd ~/day && make PREFIX="$PREFIX" install
+  ```
+
 ## Hızlı Başlangıç
 ```sh
 day                          # Şu anki bloğu, kalan süreyi, todo'ları ve karneyi göster
 day help                     # Ayrıntılı yardım ve alt komutlar
+day help mobile              # iOS ve Android kurulum & senkronizasyon rehberi
 day help add                 # Konu bazlı senaryo yardımı
 day wakeup 10:00             # Geç kalkışta günü kaydır (uyku kilidini korur)
 day replace spor "Dans" 2h   # Bloğu değiştir ve taşmayı yeniden düzenle

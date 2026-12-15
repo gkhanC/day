@@ -695,6 +695,37 @@ TELEFON / TABLET ERİŞİMİ:
     exports/index.html veya exports/TODAY.md dosyasını açarak canlı programı görün.
   • GitHub Mobil: `day sync` sonrası özel GitHub reponuzda README.md anlık güncellenir.
   • Takvim Uygulaması: exports/schedule.ics dosyasını Apple/Google Takvim'e aktarın.
+  • Detaylı iOS / Android kurulumu için: day help mobile
+EOF
+            ;;
+        mobile|ios|android|phone)
+            cat <<'EOF'
+YARDIM: day help mobile — iOS (iPhone/iPad) ve Android Kurulum & Kullanım
+
+1) SADECE GÖRÜNTÜLEME (KURULUMSUZ — PC KAPALIYKEN)
+  • GitHub Mobil: PC'de `day sync` çalıştırın; telefondan özel reponuzdaki README.md'yi açın.
+  • Google Drive: DAY_DATA_DIR Drive klasörünüzdeyse `exports/index.html` veya `TODAY.md` açın.
+  • Apple / Google Takvim: `exports/schedule.ics` dosyasını açıp takviminize ekleyin.
+
+2) iOS (iPhone / iPad) — iSH Shell ile Doğrudan Çalıştırma
+  App Store'dan ücretsiz "iSH Shell" uygulamasını kurun ve çalıştırın:
+    apk add git zsh gawk make openssh
+    git clone https://github.com/gkhanC/day.git ~/day
+    cd ~/day && make PREFIX=/usr install
+    git clone git@github.com:KULLANICI/my-schedule.git ~/.local/share/day
+  Günlük kullanım:
+    git -C ~/.local/share/day pull && day
+    day done spor && day sync
+
+3) ANDROID — Termux ile Doğrudan Çalıştırma
+  F-Droid / GitHub üzerinden "Termux" kurun ve çalıştırın:
+    pkg update && pkg install git zsh gawk make openssh
+    git clone https://github.com/gkhanC/day.git ~/day
+    cd ~/day && make PREFIX="$PREFIX" install
+    git clone git@github.com:KULLANICI/my-schedule.git ~/.local/share/day
+  Günlük kullanım:
+    git -C ~/.local/share/day pull && day
+    day done spor && day sync
 EOF
             ;;
         *)
@@ -727,7 +758,7 @@ KARNE VE GÖREVLER (TODO):
   day init [--preset]           Veri dizinini ve 09:00-00:30 şablonunu kur
 
 AYRINTILI KONU YARDIMI:
-  day help <konu>   Konular: add | replace | wakeup | grade | report | todo | sync
+  day help <konu>   Konular: add | replace | wakeup | grade | report | todo | sync | mobile
 EOF
             ;;
     esac
