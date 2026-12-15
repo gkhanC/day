@@ -1,0 +1,58 @@
+#compdef day
+
+_day() {
+    local -a subcmds block_ids
+    subcmds=(
+        'now:Aktif bloğu ve günün programını göster'
+        'week:Haftalık programı göster'
+        'add:Yeni blok ekle'
+        'replace:Mevcut bloğu değiştir ve kaydır'
+        'cancel:Bloğu iptal et veya sil'
+        'wakeup:Geç kalkışa göre günü kaydır'
+        'shift-day:Günü dakika/saat kadar kaydır'
+        'done:Bloğu tamamlandı işaretle'
+        'skip:Bloğu atlandı işaretle'
+        'partial:Bloğu kısmi işaretle'
+        'grade:Günün karnesini puanla'
+        'report:Günlük/haftalık/tüm zamanlar karnesi'
+        'todo:Blok ilişkili veya bağımsız görevler'
+        'gaps:Uygun boş zaman aralıkları'
+        'fit:Süreye uygun boşluk bul'
+        'undo:Son değişikliği geri al'
+        'export:TODAY.md, WEEK.md, index.html, schedule.ics üret'
+        'remote:GitHub/Git deposunu kolayca bağla'
+        'sync:Dışa aktar ve Git senkronizasyonu yap'
+        'menu:Etkileşimli menüyü aç'
+        'init:Veri dizinini ve hazır şablonu kur'
+        'help:Yardım mesajını göster'
+    )
+
+    if (( CURRENT == 2 )); then
+        _describe 'komut' subcmds
+        return
+    fi
+
+    case "$words[2]" in
+        done|skip|partial|cancel|rm|replace)
+            if (( CURRENT == 3 )); then
+                block_ids=(${(f)"$(awk -F'\t' '!/^#/ && NF>=2 {print $1":"$2}' "${DAY_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/day}/blocks.tsv" 2>/dev/null)"})
+                _describe 'blok' block_ids
+            fi
+            ;;
+        report)
+            _values 'kapsam' '--today' '--week' '--all'
+            ;;
+        todo)
+            if (( CURRENT == 3 )); then
+                _values 'alt komut' 'list' 'add' 'done' 'rm'
+            fi
+            ;;
+        help)
+            if (( CURRENT == 3 )); then
+                _values 'konu' 'add' 'replace' 'wakeup' 'grade' 'report' 'todo' 'sync' 'mobile'
+            fi
+            ;;
+    esac
+}
+
+_day "$@"

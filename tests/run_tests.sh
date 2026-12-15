@@ -121,13 +121,13 @@ for _f in TODAY.md WEEK.md index.html schedule.ics; do
         printf "  [FAIL] Missing or empty export: %s\n" "$_f"
     fi
 done
-"$DAY_BIN" init --git my-schedule >/dev/null 2>&1 || true
-if [ -d "$TMP_DATA/.git" ] && [ -s "$TMP_DATA/README.md" ]; then
+"$DAY_BIN" remote "git@github.com:test/my-schedule.git" >/dev/null 2>&1 || true
+if [ -d "$TMP_DATA/.git" ] && [ -s "$TMP_DATA/README.md" ] && [ "$(git -C "$TMP_DATA" remote get-url origin 2>/dev/null || true)" = "git@github.com:test/my-schedule.git" ]; then
     PASS=$((PASS + 1))
-    printf "  [PASS] day init --git initialized .git and README.md\n"
+    printf "  [PASS] day remote configured origin and README.md\n"
 else
     FAIL=$((FAIL + 1))
-    printf "  [FAIL] day init --git did not initialize .git/README.md\n"
+    printf "  [FAIL] day remote did not configure origin/README.md\n"
 fi
 
 echo ""

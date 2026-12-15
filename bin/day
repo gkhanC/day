@@ -544,40 +544,72 @@ cmd_init() {
     echo "✓ Veri dizini hazır: $DATA_DIR"
 
     if [ "$_want_git" = "1" ]; then
-        if ! command -v git >/dev/null 2>&1; then
-            echo "! git bulunamadı; Git senkronizasyonu kurulamadı."
-            return 1
-        fi
-        if [ ! -d "$DATA_DIR/.git" ]; then
-            (cd "$DATA_DIR" && git init >/dev/null 2>&1 && git branch -M main >/dev/null 2>&1 || true)
-        fi
-        cp "$EXPORT_DIR/TODAY.md" "$DATA_DIR/README.md"
-        (cd "$DATA_DIR" && git add -A && git commit -m "day init: $NOW_YMD" >/dev/null 2>&1 || true)
-        case "$_git_repo" in
-            git@*|https://*|ssh://*)
-                (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
-                (cd "$DATA_DIR" && git remote add origin "$_git_repo" && git push -u origin main)
-                echo "✓ Uzak Git deposu bağlandı ve gönderildi: $_git_repo"
-                ;;
-            *)
-                if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-                    (cd "$DATA_DIR" && gh repo create "$_git_repo" --private --source=. --remote=origin --push)
-                    echo "✓ GitHub özel deposu otomatik oluşturuldu ve senkronize edildi: $_git_repo"
-                else
-                    echo "! GitHub CLI (gh) oturumu bulunamadı; yerel Git deposu hazırlandı."
-                    echo "  GitHub'da '$_git_repo' (Private) reposunu açıp bağlamak için:"
-                    echo "    cd \"$DATA_DIR\" && git remote add origin git@github.com:KULLANICI/$_git_repo.git && git push -u origin main"
-                fi
-                ;;
-        esac
+        cmd_remote "$_git_repo"
     fi
+}
+
+cmd_remote() {
+    _target="${1:-}"
+    if ! command -v git >/dev/null 2>&1; then
+        echo "! git bulunamadı; Git senkronizasyonu kurulamadı."
+        return 1
+    fi
+    ensure_data_dir
+    do_auto_export
+    if [ ! -d "$DATA_DIR/.git" ]; then
+        (cd "$DATA_DIR" && git init >/dev/null 2>&1 && git branch -M main >/dev/null 2>&1 || true)
+    fi
+    cp "$EXPORT_DIR/TODAY.md" "$DATA_DIR/README.md"
+    (cd "$DATA_DIR" && git add -A && git commit -m "day init: $NOW_YMD" >/dev/null 2>&1 || true)
+
+    _cur_remote=$(cd "$DATA_DIR" && git remote get-url origin 2>/dev/null || true)
+    if [ -z "$_target" ]; then
+        [ -n "$_cur_remote" ] && echo "Mevcut bağlı depo: $_cur_remote"
+        printf "GitHub repo adı (örn: my-schedule) veya tam Git URL'si [my-schedule]: "
+        read -r _target || _target=""
+        [ -z "$_target" ] && _target="my-schedule"
+    fi
+
+    case "$_target" in
+        git@*|https://*|ssh://*)
+            (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
+            (cd "$DATA_DIR" && git remote add origin "$_target")
+            if (cd "$DATA_DIR" && git push -u origin main >/dev/null 2>&1); then
+                echo "✓ Git deposu bağlandı ve gönderildi: $_target"
+            else
+                echo "✓ Uzak depo tanımlandı: $_target (İlk push için GitHub'da boş reponun açık olduğundan emin olun: day sync)"
+            fi
+            ;;
+        *)
+            if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+                (cd "$DATA_DIR" && gh repo create "$_target" --private --source=. --remote=origin --push)
+                echo "✓ GitHub özel deposu otomatik oluşturuldu ve bağlandı: $_target"
+            else
+                printf "GitHub kullanıcı adınız (URL oluşturmak için, boş=yerel bırak): "
+                read -r _gh_user || _gh_user=""
+                if [ -n "$_gh_user" ]; then
+                    _url="git@github.com:$_gh_user/$_target.git"
+                    (cd "$DATA_DIR" && git remote remove origin >/dev/null 2>&1 || true)
+                    (cd "$DATA_DIR" && git remote add origin "$_url")
+                    if (cd "$DATA_DIR" && git push -u origin main >/dev/null 2>&1); then
+                        echo "✓ GitHub deposu bağlandı ve gönderildi: $_url"
+                    else
+                        echo "✓ Uzak depo bağlandı: $_url"
+                        echo "  Not: GitHub'da '$_target' (Private) reposunu açtıktan sonra 'day sync' çalıştırın."
+                    fi
+                else
+                    echo "✓ Yerel Git deposu hazırlandı ($DATA_DIR). Daha sonra bağlamak için: day remote <url>"
+                fi
+            fi
+            ;;
+    esac
 }
 
 cmd_sync() {
     do_auto_export
     echo "✓ Dışa aktarımlar güncellendi: $EXPORT_DIR"
     if [ ! -d "$DATA_DIR/.git" ]; then
-        echo "ℹ Git senkronizasyonu kurulu değil. Kurmak için: day init --git my-schedule"
+        echo "ℹ Git senkronizasyonu kurulu değil. Kurmak için: day remote"
         return 0
     fi
     (cd "$DATA_DIR" && git add -A && git commit -m "day sync: $NOW_YMD $NOW_HHMM" >/dev/null 2>&1 || true)
@@ -585,7 +617,7 @@ cmd_sync() {
         (cd "$DATA_DIR" && git pull --rebase >/dev/null 2>&1 || true)
         (cd "$DATA_DIR" && git push -u origin HEAD >/dev/null 2>&1 && echo "✓ GitHub ile çift yönlü senkronize edildi.") || echo "! Git push başarısız (çevrimdışı olabilirsiniz)."
     else
-        echo "ℹ Uzak Git deposu tanımlı değil. Bağlamak için: day init --git my-schedule"
+        echo "ℹ Uzak Git deposu tanımlı değil. Bağlamak için: day remote"
     fi
 }
 
@@ -602,6 +634,7 @@ cmd_menu() {
         echo " 7) Geç Kalkış / Günü Kaydır (wakeup)"
         echo " 8) Rapor / Karne (report)"
         echo " 9) Dışa Aktar & Senkronize Et (sync)"
+        echo "10) GitHub / Git Deposu Bağla (remote)"
         echo " h) Ayrıntılı Yardım & Senaryolar (help)"
         echo " 0) Çıkış"
         printf "Seçiminiz: "
@@ -617,6 +650,7 @@ cmd_menu() {
             7) printf "Kalkış saati (HH:MM, örn 10:00): "; read -r _wk; cmd_wakeup "$_wk" ;;
             8) run_awk -v SCOPE="week" -v CMD="report" ;;
             9) cmd_sync ;;
+            10) cmd_remote ;;
             h|H|\?) cmd_help ;;
             0|q|Q) break ;;
         esac
@@ -798,8 +832,9 @@ KARNE VE GÖREVLER (TODO):
   day todo done <tid>           Görevi tamamlandı işaretle
 
 ÇOKLU CİHAZ VE KURULUM:
-  day export / day sync         TODAY.md, WEEK.md, index.html, schedule.ics üret & Git push
-  day init [--preset]           Veri dizinini ve 09:00-00:30 şablonunu kur
+  day remote [repo|url]         GitHub/Git deposunu etkileşimli veya tek komutla bağla
+  day export / day sync         TODAY.md, WEEK.md, index.html, schedule.ics üret & Git sync
+  day init [--preset] [--git]   Veri dizinini ve 09:00-00:30 şablonunu kur
 
 AYRINTILI KONU YARDIMI:
   day help <konu>   Konular: add | replace | wakeup | grade | report | todo | sync | mobile
@@ -857,6 +892,7 @@ case "$_cmd" in
     todo)     cmd_todo "$@" ;;
     undo)     cmd_undo ;;
     export)   do_auto_export; echo "✓ Dışa aktarıldı: $EXPORT_DIR" ;;
+    remote)   cmd_remote "${1:-}" ;;
     sync)     cmd_sync ;;
     init)     cmd_init "$@" ;;
     menu)     cmd_menu ;;
